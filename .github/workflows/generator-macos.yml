@@ -73,7 +73,10 @@ jobs:
             }
           - {
               target: aarch64-apple-darwin,
-              os: macos-15,
+              # macos-15 failed to provision twice (cancelled after ~15 min with
+              # no runner). macos-14 was retired on 2 Nov 2026. macos-26 is the
+              # current Apple Silicon image (also macos-latest as of Dec 2026).
+              os: macos-26,
               # extra-build-args: "--disable-flutter-texture-render", # disable this for mac, because we see a lot of users reporting flickering both on arm and x64, and we can not confirm if texture rendering has better performance if htere is no vram, https://github.com/rustdesk/rustdesk/issues/6296
               extra-build-args: "--screencapturekit",
               extra-cargo-features: ",screencapturekit",
@@ -159,13 +162,22 @@ jobs:
         shell: bash
         run: |
           # MACSTUFF Update Info.plist
-          sed -i '' -e 's|<key>CFBundleName</key>.*<string>.*</string>|<key>CFBundleName</key>\n\t<string>${{ env.appname }}</string>|' ./flutter/macos/Runner/Info.plist
-          sed -i '' -e 's|<key>CFBundleDisplayName</key>.*<string>.*</string>|<key>CFBundleDisplayName</key>\n\t<string>${{ env.appname }}</string>|' ./flutter/macos/Runner/Info.plist
-          sed -i '' -e 's|<key>CFBundleIdentifier</key>.*<string>.*</string>|<key>CFBundleIdentifier</key>\n\t<string>com.${{ env.appname }}.app</string>|' ./flutter/macos/Runner/Info.plist
-          
+          # CFBundleName/DisplayName/Identifier live on two lines in upstream
+          # Info.plist, and CFBundleIdentifier is $(PRODUCT_BUNDLE_IDENTIFIER).
+          # Set the identifier in xcconfig and pbxproj (pbxproj values are
+          # unquoted, so a quoted sed never matched and the built app kept
+          # com.carriez.rustdesk). Use a stable GIA id and giard:// scheme.
+          BUNDLE_ID="com.giaconsulting.giard"
+          URL_SCHEME="giard"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName ${{ env.appname }}" ./flutter/macos/Runner/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${{ env.appname }}" ./flutter/macos/Runner/Info.plist || true
+          # Leave CFBundleIdentifier as $(PRODUCT_BUNDLE_IDENTIFIER)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLName $BUNDLE_ID" ./flutter/macos/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 $URL_SCHEME" ./flutter/macos/Runner/Info.plist
+
           # MACSTUFF Update AppInfo.xcconfig
           sed -i '' -e 's|PRODUCT_NAME = .*|PRODUCT_NAME = ${{ env.appname }}|' ./flutter/macos/Runner/Configs/AppInfo.xcconfig
-          sed -i '' -e 's|PRODUCT_BUNDLE_IDENTIFIER = .*|PRODUCT_BUNDLE_IDENTIFIER = com.${{ env.appname }}.app|' ./flutter/macos/Runner/Configs/AppInfo.xcconfig
+          sed -i '' -e "s|PRODUCT_BUNDLE_IDENTIFIER = .*|PRODUCT_BUNDLE_IDENTIFIER = ${BUNDLE_ID}|" ./flutter/macos/Runner/Configs/AppInfo.xcconfig
           sed -i '' -e 's|Purslane Tech Pte. Ltd.|${{ env.compname }}|' ./flutter/macos/Runner/Configs/AppInfo.xcconfig
           sed -i '' -e 's|Purslane Ltd.|${{ env.compname }}|' ./flutter/macos/Runner/Configs/AppInfo.xcconfig
 
@@ -180,7 +192,14 @@ jobs:
           
           # Update Xcode project settings
           sed -i '' -e 's/PRODUCT_NAME = "RustDesk"/PRODUCT_NAME = "${{ env.appname }}"/' ./flutter/macos/Runner.xcodeproj/project.pbxproj
-          sed -i '' -e 's/PRODUCT_BUNDLE_IDENTIFIER = ".*"/PRODUCT_BUNDLE_IDENTIFIER = "com.${{ env.appname }}.app"/' ./flutter/macos/Runner.xcodeproj/project.pbxproj
+          # Match quoted or unquoted assignments (upstream is unquoted).
+          sed -i '' -e "s/PRODUCT_BUNDLE_IDENTIFIER = \"[^\"]*\"/PRODUCT_BUNDLE_IDENTIFIER = \"${BUNDLE_ID}\"/" ./flutter/macos/Runner.xcodeproj/project.pbxproj
+          sed -i '' -e "s/PRODUCT_BUNDLE_IDENTIFIER = [^;]*/PRODUCT_BUNDLE_IDENTIFIER = ${BUNDLE_ID}/" ./flutter/macos/Runner.xcodeproj/project.pbxproj
+          echo "Bundle id and URL scheme:"
+          grep 'PRODUCT_BUNDLE_IDENTIFIER' ./flutter/macos/Runner/Configs/AppInfo.xcconfig
+          grep 'PRODUCT_BUNDLE_IDENTIFIER' ./flutter/macos/Runner.xcodeproj/project.pbxproj
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLName' ./flutter/macos/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' ./flutter/macos/Runner/Info.plist
 
           # Update CMake settings
           if [ -f "./flutter/macos/CMakeLists.txt" ]; then
