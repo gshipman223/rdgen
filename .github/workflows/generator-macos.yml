@@ -167,8 +167,14 @@ jobs:
           # Set the identifier in xcconfig and pbxproj (pbxproj values are
           # unquoted, so a quoted sed never matched and the built app kept
           # com.carriez.rustdesk). Use a stable GIA id and giard:// scheme.
-          BUNDLE_ID="com.giaconsulting.giard"
-          URL_SCHEME="giard"
+          # Admin and client builds must coexist: separate bundle id + scheme.
+          if [ "${{ env.appname }}" = "GIARDAdmin" ]; then
+            BUNDLE_ID="com.giaconsulting.giard.admin"
+            URL_SCHEME="giard-admin"
+          else
+            BUNDLE_ID="com.giaconsulting.giard"
+            URL_SCHEME="giard"
+          fi
           /usr/libexec/PlistBuddy -c "Set :CFBundleName ${{ env.appname }}" ./flutter/macos/Runner/Info.plist || true
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${{ env.appname }}" ./flutter/macos/Runner/Info.plist || true
           # Leave CFBundleIdentifier as $(PRODUCT_BUNDLE_IDENTIFIER)
@@ -319,6 +325,12 @@ jobs:
         run: |
           wget https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/themeColors.py
           python themeColors.py
+
+      - name: apply GIA RD black/ivory theme
+        shell: bash
+        run: |
+          curl -fsSL -o giaTheme.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaTheme.py"
+          python3 giaTheme.py .
           
       - name: Install build runtime
         run: |
