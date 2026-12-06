@@ -20,9 +20,10 @@ enable (run in the checked-out RustDesk tree, before build.py / cargo):
      so the same step can `eval "$(python3 giaMgmt.py enable ...)"`.
 
 verify (after the build):
-    python3 giaMgmt.py verify <binary> --pubkey <b64[,...]>
+    python3 giaMgmt.py verify <binary> --pubkey <b64[,...]> [--key-only]
   Fails unless the binary contains the About line "Managed by GIA Consulting" and the
   public key string, i.e. the agent was compiled in and will not disable itself.
+  --key-only checks just the key (macOS `service` binary: runs the agent, has no About UI).
 """
 import argparse
 import base64
@@ -126,7 +127,7 @@ def cmd_enable(a):
 def cmd_verify(a):
     keys, kids = parse_keys(a.pubkey)
     data = open(a.binary, "rb").read()
-    if ABOUT_LINE not in data:
+    if not a.key_only and ABOUT_LINE not in data:
         die(f"{a.binary}: no {ABOUT_LINE.decode()!r}; the gia_mgmt feature was not compiled in")
     for k in keys.split(","):
         if k.encode() not in data:
@@ -146,6 +147,7 @@ def main():
     v = sub.add_parser("verify")
     v.add_argument("binary")
     v.add_argument("--pubkey", default=os.environ.get("GIA_MGMT_PUBKEY", ""))
+    v.add_argument("--key-only", action="store_true")
     v.set_defaults(fn=cmd_verify)
     a = p.parse_args()
     a.fn(a)
