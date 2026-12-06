@@ -648,7 +648,10 @@ jobs:
           fi
           sed -i -e "s/RustDesk.app/\"${{ env.appname }}.app\"/" build.py
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
-          if [ "${GIA_MGMT:-0}" = "1" ]; then python3 giaMgmt.py verify target/release/liblibrustdesk.dylib; fi
+          if [ "${GIA_MGMT:-0}" = "1" ]; then
+            python3 giaMgmt.py verify target/release/liblibrustdesk.dylib
+            python3 giaMgmt.py verify target/release/service --key-only
+          fi
 
       # - name: Copy service file
       #   run: |
