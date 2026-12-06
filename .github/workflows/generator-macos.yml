@@ -18,6 +18,26 @@ on:
         required: false
         default: ''
         type: string
+      gia_mgmt:
+        description: 'GIA RD: compile in the remote-management agent (source must carry gia_mgmt)'
+        required: false
+        default: false
+        type: boolean
+      gia_mgmt_pubkey:
+        description: 'GIA RD: Ed25519 management public key(s), base64, comma-separated'
+        required: false
+        default: ''
+        type: string
+      source_repo:
+        description: 'RustDesk source repository (owner/repo)'
+        required: false
+        default: 'rustdesk/rustdesk'
+        type: string
+      source_ref:
+        description: 'RustDesk source ref (branch, tag or sha); empty = tag <version>, or the default branch for master'
+        required: false
+        default: ''
+        type: string
 
 env:
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
@@ -37,6 +57,12 @@ env:
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836"
   VERSION: "${{ inputs.version }}"
+  # Source tree and GIA RD management agent. Defaults = stock rustdesk/rustdesk @ tag, agent off.
+  SOURCE_REPO: "${{ inputs.source_repo || 'rustdesk/rustdesk' }}"
+  SOURCE_REF: "${{ inputs.source_ref }}"
+  GIA_MGMT: "${{ inputs.gia_mgmt && '1' || '0' }}"
+  GIA_MGMT_PUBKEY_INPUT: "${{ inputs.gia_mgmt_pubkey }}"
+  GIA_MGMT_RUST_VERSION: "1.81" # libs/gia_mgmt declares rust-version 1.81
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
@@ -54,6 +80,8 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       version: ${{ inputs.version }}
+      source_repo: ${{ inputs.source_repo || 'rustdesk/rustdesk' }}
+      source_ref: ${{ inputs.source_ref }}
 
   build-for-macos:
     name: ${{ matrix.job.target }}
@@ -120,15 +148,16 @@ jobs:
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v7
         with:
-            repository: rustdesk/rustdesk
-            ref: refs/tags/${{ env.VERSION }}
+            repository: ${{ env.SOURCE_REPO }}
+            ref: ${{ env.SOURCE_REF != '' && env.SOURCE_REF || format('refs/tags/{0}', env.VERSION) }}
             submodules: recursive
   
       - name: Checkout source code
         if: ${{ env.VERSION == 'master' }}
         uses: actions/checkout@v7
         with:
-            repository: rustdesk/rustdesk
+            repository: ${{ env.SOURCE_REPO }}
+            ref: ${{ env.SOURCE_REF }}
             submodules: recursive
 
       - name: Set custom app version
@@ -602,6 +631,14 @@ jobs:
 
       - name: Build rustdesk
         run: |
+          # GIA RD management agent (off unless the gia_mgmt input is true). Kept inside this
+          # step, and keyed on shell env rather than workflow expressions, so the step list and indices stay
+          # identical for the local wf2sh conversion used by the mac builds.
+          if [ "${GIA_MGMT:-0}" = "1" ]; then
+            curl -fsSL -o giaMgmt.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaMgmt.py"
+            GIA_ENV=$(python3 giaMgmt.py enable . --pubkey "$GIA_MGMT_PUBKEY_INPUT" --source-repo "$SOURCE_REPO")
+            eval "$GIA_ENV"
+          fi
           if [ "${{ matrix.job.target }}" = "aarch64-apple-darwin" ]; then
             MIN_MACOS_VERSION="12.3"
             sed -i -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py
@@ -611,6 +648,7 @@ jobs:
           fi
           sed -i -e "s/RustDesk.app/\"${{ env.appname }}.app\"/" build.py
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
+          if [ "${GIA_MGMT:-0}" = "1" ]; then python3 giaMgmt.py verify target/release/liblibrustdesk.dylib; fi
 
       # - name: Copy service file
       #   run: |

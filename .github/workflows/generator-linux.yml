@@ -18,6 +18,26 @@ on:
         required: false
         default: ''
         type: string
+      gia_mgmt:
+        description: 'GIA RD: compile in the remote-management agent (source must carry gia_mgmt)'
+        required: false
+        default: false
+        type: boolean
+      gia_mgmt_pubkey:
+        description: 'GIA RD: Ed25519 management public key(s), base64, comma-separated'
+        required: false
+        default: ''
+        type: string
+      source_repo:
+        description: 'RustDesk source repository (owner/repo)'
+        required: false
+        default: 'rustdesk/rustdesk'
+        type: string
+      source_ref:
+        description: 'RustDesk source ref (branch, tag or sha); empty = tag <version>, or the default branch for master'
+        required: false
+        default: ''
+        type: string
 
 env:
   SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503, also 1.78 has ABI change which causes our sciter version not working, https://blog.rust-lang.org/2024/03/30/i128-layout-update.html
@@ -38,6 +58,12 @@ env:
   VCPKG_CMAKE_VERSION: "4.3.0"
   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836"
   VERSION: "${{ inputs.version }}"
+  # Source tree and GIA RD management agent. Defaults = stock rustdesk/rustdesk @ tag, agent off.
+  SOURCE_REPO: "${{ inputs.source_repo || 'rustdesk/rustdesk' }}"
+  SOURCE_REF: "${{ inputs.source_ref }}"
+  GIA_MGMT: "${{ inputs.gia_mgmt && '1' || '0' }}"
+  GIA_MGMT_PUBKEY_INPUT: "${{ inputs.gia_mgmt_pubkey }}"
+  GIA_MGMT_RUST_VERSION: "1.81" # libs/gia_mgmt declares rust-version 1.81
   NDK_VERSION: "r28c"
   #signing keys env variable checks
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
@@ -56,6 +82,8 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       version: ${{ inputs.version }}
+      source_repo: ${{ inputs.source_repo || 'rustdesk/rustdesk' }}
+      source_ref: ${{ inputs.source_ref }}
 
   build-rustdesk-linux:
     needs: [generate-bridge-linux, setup]
@@ -132,15 +160,16 @@ jobs:
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF != '' && env.SOURCE_REF || format('refs/tags/{0}', env.VERSION) }}
           submodules: recursive
 
       - name: Checkout source code
         if: ${{ env.VERSION == 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
           submodules: recursive
 
       - name: Set custom app version
@@ -163,6 +192,13 @@ jobs:
             --update-url "${{ env.downloadLink}}/api/version/latest" \
             --ed25519-public-key "${{ env.update_public_key }}"
 
+      - name: Enable GIA RD management agent
+        if: ${{ env.GIA_MGMT == '1' }}
+        shell: bash
+        run: |
+          curl -fsSL -o giaMgmt.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaMgmt.py"
+          python3 giaMgmt.py enable . --pubkey "$GIA_MGMT_PUBKEY_INPUT" --source-repo "$SOURCE_REPO" > /dev/null
+
       - name: Set Swap Space
         if: ${{ matrix.job.arch == 'x86_64' }}
         uses: pierotofy/set-swap-space@master
@@ -178,7 +214,7 @@ jobs:
         uses: dtolnay/rust-toolchain@v1
         if: matrix.job.arch == 'x86_64' || env.UPLOAD_ARTIFACT == 'true'
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.GIA_MGMT == '1' && env.GIA_MGMT_RUST_VERSION || env.RUST_VERSION }}
           targets: ${{ matrix.job.target }}
           components: "rustfmt"
 
@@ -551,7 +587,12 @@ jobs:
             sed -ie 's|\({home}/{p}/{app_name0}2\?.toml\)|\\"\1\\"|g' src/platform/linux.rs
             sed -ie 's|\(/root/{p}/\)|\\"\1\\"|g' src/platform/linux.rs
 
-            cargo build --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste --release
+            # GIA RD management agent: compile-time env (all empty unless gia_mgmt was enabled)
+            if [ "${{ env.GIA_MGMT }}" = "1" ]; then
+              export GIA_MGMT_ENABLED=1 GIA_MGMT_PUBKEY="${{ env.GIA_MGMT_PUBKEY }}" GIA_MGMT_SOURCE_REPO="${{ env.GIA_MGMT_SOURCE_REPO }}" GIA_MGMT_SOURCE_COMMIT="${{ env.GIA_MGMT_SOURCE_COMMIT }}"
+            fi
+            cargo build --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste${{ env.GIA_MGMT_CARGO_FEATURE }} --release
+            if [ "${{ env.GIA_MGMT }}" = "1" ]; then python3 giaMgmt.py verify target/release/liblibrustdesk.so; fi
             rm -rf target/release/deps target/release/build
             rm -rf ~/.cargo
 
@@ -866,15 +907,16 @@ jobs:
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF != '' && env.SOURCE_REF || format('refs/tags/{0}', env.VERSION) }}
           submodules: recursive
 
       - name: Checkout source code
         if: ${{ env.VERSION == 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
           submodules: recursive
 
       - name: Set custom app version
@@ -897,6 +939,13 @@ jobs:
             --update-url "${{ env.downloadLink}}/api/version/latest" \
             --ed25519-public-key "${{ env.update_public_key }}"
 
+      - name: Enable GIA RD management agent
+        if: ${{ env.GIA_MGMT == '1' }}
+        shell: bash
+        run: |
+          curl -fsSL -o giaMgmt.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaMgmt.py"
+          python3 giaMgmt.py enable . --pubkey "$GIA_MGMT_PUBKEY_INPUT" --source-repo "$SOURCE_REPO" > /dev/null
+
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@master
         with:
@@ -910,7 +959,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@v1
         with:
-          toolchain: ${{ env.RUST_VERSION }}
+          toolchain: ${{ env.GIA_MGMT == '1' && env.GIA_MGMT_RUST_VERSION || env.RUST_VERSION }}
           targets: x86_64-unknown-linux-gnu
           components: "rustfmt"
 
@@ -1279,7 +1328,12 @@ jobs:
             sed -ie 's|\({home}/{p}/{app_name0}2\?.toml\)|\\"\1\\"|g' src/platform/linux.rs
             sed -ie 's|\(/root/{p}/\)|\\"\1\\"|g' src/platform/linux.rs
 
+            # GIA RD management agent: compile-time env (all empty unless gia_mgmt was enabled)
+            if [ "${{ env.GIA_MGMT }}" = "1" ]; then
+              export GIA_MGMT_ENABLED=1 GIA_MGMT_PUBKEY="${{ env.GIA_MGMT_PUBKEY }}" GIA_MGMT_SOURCE_REPO="${{ env.GIA_MGMT_SOURCE_REPO }}" GIA_MGMT_SOURCE_COMMIT="${{ env.GIA_MGMT_SOURCE_COMMIT }}"
+            fi
             cargo build --locked --lib --features "$FEATURES" --release
+            if [ "${{ env.GIA_MGMT }}" = "1" ]; then python3 giaMgmt.py verify target/release/liblibrustdesk.so; fi
             rm -rf target/release/deps target/release/build
             rm -rf ~/.cargo
 
@@ -1446,15 +1500,16 @@ jobs:
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF != '' && env.SOURCE_REF || format('refs/tags/{0}', env.VERSION) }}
           submodules: recursive
 
       - name: Checkout source code
         if: ${{ env.VERSION == 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
           submodules: recursive
 
       - name: Set custom app version
@@ -1476,6 +1531,13 @@ jobs:
             --rustdesk-root . \
             --update-url "${{ env.downloadLink}}/api/version/latest" \
             --ed25519-public-key "${{ env.update_public_key }}"
+
+      - name: Enable GIA RD management agent
+        if: ${{ env.GIA_MGMT == '1' }}
+        shell: bash
+        run: |
+          curl -fsSL -o giaMgmt.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaMgmt.py"
+          python3 giaMgmt.py enable . --pubkey "$GIA_MGMT_PUBKEY_INPUT" --source-repo "$SOURCE_REPO" > /dev/null
 
       - name: Download Binary
         uses: actions/download-artifact@master
@@ -1618,15 +1680,16 @@ jobs:
         if: ${{ env.VERSION != 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
-          ref: refs/tags/${{ env.VERSION }}
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF != '' && env.SOURCE_REF || format('refs/tags/{0}', env.VERSION) }}
           submodules: recursive
 
       - name: Checkout source code
         if: ${{ env.VERSION == 'master' }}
         uses: actions/checkout@v7
         with:
-          repository: rustdesk/rustdesk
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
           submodules: recursive
 
       - name: Set custom app version
@@ -1648,6 +1711,13 @@ jobs:
             --rustdesk-root . \
             --update-url "${{ env.downloadLink}}/api/version/latest" \
             --ed25519-public-key "${{ env.update_public_key }}"
+
+      - name: Enable GIA RD management agent
+        if: ${{ env.GIA_MGMT == '1' }}
+        shell: bash
+        run: |
+          curl -fsSL -o giaMgmt.py "https://raw.githubusercontent.com/gshipman223/rdgen/${{ github.sha }}/.github/patches/giaMgmt.py"
+          python3 giaMgmt.py enable . --pubkey "$GIA_MGMT_PUBKEY_INPUT" --source-repo "$SOURCE_REPO" > /dev/null
 
       - name: Download Binary
         uses: actions/download-artifact@master
