@@ -738,6 +738,15 @@
                 <h2><i class="fas fa-code"></i> Code Changes</h2>
                     <label for="{{ form.xOffline.id_for_label }}">{{ form.xOffline }} Display an X for offline devices in the addressbook.</label><br>
                     <label for="{{ form.removeNewVersionNotif.id_for_label }}">{{ form.removeNewVersionNotif }} Remove notification for new versions.</label><br>
+                <h2><i class="fas fa-server"></i> Source &amp; Management Agent</h2>
+                    {% if form.non_field_errors %}<div class="errorlist">{{ form.non_field_errors }}</div>{% endif %}
+                    <label for="{{ form.giaMgmt.id_for_label }}">{{ form.giaMgmt }} Compile in the GIA RD remote-management agent (Windows, Linux, macOS; builds from the GIA fork unless a source is given below).</label><br>
+                    <label for="{{ form.giaMgmtPubkey.id_for_label }}">{{ form.giaMgmtPubkey.label }} (blank = server default)</label>
+                    {{ form.giaMgmtPubkey }}<br>
+                    <label for="{{ form.sourceRepo.id_for_label }}">{{ form.sourceRepo.label }} (blank = rustdesk/rustdesk)</label>
+                    {{ form.sourceRepo }}<br>
+                    <label for="{{ form.sourceRef.id_for_label }}">{{ form.sourceRef.label }} (blank = the selected version's tag)</label>
+                    {{ form.sourceRef }}<br>
             </div>
 
             <div class="section section--wide">

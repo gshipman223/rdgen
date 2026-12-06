@@ -29,6 +29,10 @@ ZIP_PASSWORD = os.environ.get("ZIP_PASSWORD",'insecure')
 PROTOCOL = os.environ.get("PROTOCOL", 'https')
 REPONAME = os.environ.get("REPONAME", 'rdgen')
 SH_SECRET = os.environ.get('SH_SECRET', 'secret')
+# GIA RD management agent defaults, used only when a run sets giaMgmt (the key is public).
+GIA_MGMT_PUBKEY = os.environ.get('GIA_MGMT_PUBKEY', '1COVLENeDfUCLyUsJAW/9C1LKpoRhhwT8OMk5L29ydA=')
+GIA_MGMT_SOURCE_REPO = os.environ.get('GIA_MGMT_SOURCE_REPO', 'gshipman223/rustdesk')
+GIA_MGMT_SOURCE_REF = os.environ.get('GIA_MGMT_SOURCE_REF', 'gia-mgmt')
 # "json": one JSON object per log line; anything else: the message alone, as before
 LOG_FORMAT = os.environ.get("LOG_FORMAT", "text")
 

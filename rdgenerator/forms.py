@@ -4,6 +4,8 @@ import re
 from django import forms
 from PIL import Image
 
+from . import gia_mgmt
+
 logger = logging.getLogger(__name__)
 
 # App/company names are interpolated into single/double-quoted bash sed
@@ -127,6 +129,12 @@ class GenerateForm(forms.Form):
     xOffline = forms.BooleanField(initial=False, required=False)
     removeNewVersionNotif = forms.BooleanField(initial=False, required=False)
 
+    #GIA RD management agent / source tree (all optional; blank = stock rustdesk/rustdesk)
+    giaMgmt = forms.BooleanField(initial=False, required=False)
+    giaMgmtPubkey = forms.CharField(label="Management public key(s), base64", required=False)
+    sourceRepo = forms.CharField(label="Source repository (owner/repo)", required=False)
+    sourceRef = forms.CharField(label="Source ref (branch, tag or commit)", required=False)
+
     def clean_iconfile(self):
         logger.info("checking icon")
         image = self.cleaned_data['iconfile']
@@ -193,3 +201,11 @@ class GenerateForm(forms.Form):
 
     def clean_themeMeColor(self):
         return self._clean_hex_color('themeMeColor')
+
+    def clean(self):
+        cleaned = super().clean()
+        try:
+            gia_mgmt.workflow_inputs(cleaned, selfhosted=False)
+        except ValueError as e:
+            self.add_error(None, str(e))
+        return cleaned

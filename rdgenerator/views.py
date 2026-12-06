@@ -14,6 +14,7 @@ import uuid
 import pyzipper
 from django.conf import settings as _settings
 from django.db.models import Q
+from . import gia_mgmt
 from .forms import GenerateForm, HEX_COLOR_RE
 from .advanced_keys import ADVANCED_KEYS
 from .models import GithubRun
@@ -74,6 +75,10 @@ def generate_custom_client(params, full_url):
     user_secret = params.get('sh_secret_field', '')
     selfhosted = (_settings.SH_SECRET == user_secret)
     platform = params.get('platform', 'windows')
+    try:
+        extra_inputs = gia_mgmt.workflow_inputs(params, selfhosted=selfhosted)
+    except ValueError as e:
+        return {"success": False, "error": str(e), "status_code": 400}
     version = params.get('version', '1.5.3')
     app_version = params.get('app_version', '')
     # app_version overrides the version string embedded in the built client
@@ -408,6 +413,9 @@ def generate_custom_client(params, full_url):
         },
         "return_run_details": True
     } 
+    # Source tree / GIA RD management agent: extra inputs only when asked for, so a stock
+    # run sends the same payload as before.
+    data["inputs"].update(extra_inputs)
     headers = {
         'Accept':  'application/vnd.github+json',
         'Content-Type': 'application/json',

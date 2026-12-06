@@ -170,3 +170,92 @@ class AdvancedKeysCatalogTests(SimpleTestCase):
         for item in ADVANCED_KEYS:
             if item.get('owned'):
                 self.assertIn(item['owned'], sections, item['key'])
+
+
+GIA_KEY = '1COVLENeDfUCLyUsJAW/9C1LKpoRhhwT8OMk5L29ydA='
+
+
+class GiaMgmtInputsTests(SimpleTestCase):
+    """rdgenerator/gia_mgmt.py: extra workflow inputs for source tree + agent."""
+
+    def _inputs(self, **params):
+        from .gia_mgmt import workflow_inputs
+        params.setdefault('platform', 'windows')
+        return workflow_inputs(params)
+
+    def test_stock_run_adds_nothing(self):
+        self.assertEqual(self._inputs(), {})
+        self.assertEqual(self._inputs(giaMgmt=False, sourceRepo='', sourceRef=''), {})
+
+    @override_settings(GIA_MGMT_PUBKEY=GIA_KEY, GIA_MGMT_SOURCE_REPO='gshipman223/rustdesk',
+                       GIA_MGMT_SOURCE_REF='gia-mgmt')
+    def test_agent_defaults_to_fork_and_server_key(self):
+        self.assertEqual(self._inputs(giaMgmt=True, platform='macos'), {
+            'source_repo': 'gshipman223/rustdesk', 'source_ref': 'gia-mgmt',
+            'gia_mgmt': 'true', 'gia_mgmt_pubkey': GIA_KEY})
+
+    def test_explicit_source_without_agent(self):
+        self.assertEqual(self._inputs(sourceRepo='me/rustdesk', sourceRef='v1'),
+                         {'source_repo': 'me/rustdesk', 'source_ref': 'v1'})
+
+    def test_rejects_bad_values(self):
+        for bad in ({'giaMgmt': True, 'giaMgmtPubkey': 'abc'},
+                    {'giaMgmt': True, 'giaMgmtPubkey': base64.b64encode(b'x' * 31).decode()},
+                    {'sourceRepo': 'not a repo'},
+                    {'sourceRef': '-x'},
+                    {'sourceRef': 'a..b'},
+                    {'giaMgmt': True, 'platform': 'android'},
+                    {'giaMgmt': True, 'platform': 'windows-x86'}):
+            with self.assertRaises(ValueError, msg=bad):
+                self._inputs(**bad)
+
+    def test_selfhosted_windows_rejected(self):
+        from .gia_mgmt import workflow_inputs
+        with self.assertRaises(ValueError):
+            workflow_inputs({'platform': 'windows', 'giaMgmt': True}, selfhosted=True)
+
+    def test_form_and_api_validate(self):
+        form = GenerateForm(dict(ThemeColorValidationTests.base, giaMgmt='on', giaMgmtPubkey='nope'))
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.non_field_errors())
+        form = GenerateForm(dict(ThemeColorValidationTests.base, giaMgmt='on', giaMgmtPubkey=GIA_KEY))
+        self.assertTrue(form.is_valid(), form.errors)
+        _, errors = validate_generate_params(dict(ThemeColorValidationTests.base, giaMgmt=True,
+                                                  platform='android'))
+        self.assertIn('giaMgmt', errors)
+        cleaned, errors = validate_generate_params(dict(ThemeColorValidationTests.base, giaMgmt=True,
+                                                        giaMgmtPubkey=GIA_KEY))
+        self.assertEqual(errors, {})
+        self.assertTrue(cleaned['giaMgmt'])
+
+
+class GiaMgmtDispatchTests(TestCase):
+    def setUp(self):
+        cwd = os.getcwd()
+        tmp = tempfile.TemporaryDirectory()
+        os.chdir(tmp.name)
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, cwd)
+
+    def _dispatch(self, **extra):
+        github = mock.Mock(status_code=200)
+        github.json.return_value = {'workflow_run_id': 1, 'html_url': ''}
+        data = dict(ThemeColorValidationTests.base, **extra)
+        with mock.patch('rdgenerator.views.requests.post', return_value=github) as post:
+            self.client.post('/generator', data, HTTP_HOST='127.0.0.1')
+        post.assert_called_once()
+        return post.call_args
+
+    def test_stock_payload_unchanged(self):
+        call = self._dispatch()
+        self.assertEqual(set(call.kwargs['json']['inputs']), {'version', 'app_version', 'zip_url'})
+
+    @override_settings(GIA_MGMT_PUBKEY=GIA_KEY)
+    def test_agent_payload(self):
+        call = self._dispatch(platform='macos', giaMgmt='on')
+        self.assertTrue(call.args[0].endswith('/generator-macos.yml/dispatches'))
+        inputs = call.kwargs['json']['inputs']
+        self.assertEqual(inputs['gia_mgmt'], 'true')
+        self.assertEqual(inputs['gia_mgmt_pubkey'], GIA_KEY)
+        self.assertEqual(inputs['source_repo'], 'gshipman223/rustdesk')
+        self.assertEqual(inputs['source_ref'], 'gia-mgmt')

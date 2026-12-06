@@ -3,6 +3,7 @@ import os
 import re
 from django.http import JsonResponse
 from django.conf import settings as _settings
+from . import gia_mgmt
 from .forms import HEX_COLOR_RE
 from .views import generate_custom_client, get_full_url, _get_run_status, _UUID_RE
 
@@ -26,6 +27,7 @@ BOOL_FIELDS = [
     'enableKeyboard', 'enableClipboard', 'enableFileTransfer', 'enableAudio',
     'enableTCP', 'enableRemoteRestart', 'enableRecording', 'enableBlockingInput',
     'enableRemoteModi', 'removeWallpaper', 'enablePrinter', 'enableCamera', 'enableTerminal',
+    'giaMgmt',
 ]
 
 # Optional string fields (no validation needed, just accept as-is)
@@ -37,6 +39,7 @@ OPTIONAL_STR_FIELDS = [
     'update_public_key',
     'app_version',
     'themeColor', 'themeSurfaceLight', 'themeSurfaceDark', 'themeMeColor',
+    'giaMgmtPubkey', 'sourceRepo', 'sourceRef',
 ]
 
 
@@ -120,6 +123,17 @@ def validate_generate_params(data):
             )
         else:
             cleaned[field] = '#' + value.strip().lstrip('#').upper()
+
+    # Management agent / source tree (rdgenerator/gia_mgmt.py)
+    if not any(f in errors for f in ('platform', 'giaMgmt')):
+        for f in ('giaMgmtPubkey', 'sourceRepo', 'sourceRef'):
+            if not isinstance(cleaned.get(f), str):
+                errors[f] = 'Must be a string.'
+        if not errors:
+            try:
+                gia_mgmt.workflow_inputs(cleaned, selfhosted=False)
+            except ValueError as e:
+                errors['giaMgmt'] = str(e)
 
     # File fields are not used in API mode (base64 fields are used instead)
     cleaned['iconfile'] = None
