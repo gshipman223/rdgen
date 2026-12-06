@@ -34,6 +34,10 @@ import subprocess
 import sys
 
 ABOUT_LINE = b"Managed by GIA Consulting"
+# On x86_64, rustc can inline the short About literal as mov-immediates, so the line is not a
+# contiguous string in the binary. The glue's own log/module strings are, and only exist when
+# src/gia_mgmt is compiled in, so accept those as the feature marker too.
+GLUE_MARKERS = (b"librustdesk::gia_mgmt", b"gia_mgmt disabled: GIA_MGMT_PUBKEY")
 BUILD_PY_MARK = "features.append('gia_mgmt')  # rdgen: GIA management agent"
 DEFAULT_REPO = "gshipman223/rustdesk"
 
@@ -127,7 +131,7 @@ def cmd_enable(a):
 def cmd_verify(a):
     keys, kids = parse_keys(a.pubkey)
     data = open(a.binary, "rb").read()
-    if not a.key_only and ABOUT_LINE not in data:
+    if not a.key_only and ABOUT_LINE not in data and not all(m in data for m in GLUE_MARKERS):
         die(f"{a.binary}: no {ABOUT_LINE.decode()!r}; the gia_mgmt feature was not compiled in")
     for k in keys.split(","):
         if k.encode() not in data:
