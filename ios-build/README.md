@@ -16,3 +16,7 @@ Layout: `~/code/gia-ios/{rustdesk (shared clone of giard-build/rustdesk-pristine
 
 Additive only: does not touch `~/code/giard-build` outputs, its vcpkg install root, or the Mac/Windows pipelines
 (the shared Flutter SDK patch is applied for the build and reset afterwards, same as run-build.sh).
+
+## One-off machine requirements
+- Xcode iOS platform component: `xcodebuild -downloadPlatform iOS -architectureVariant arm64 -buildVersion 26.2` (Xcode 26.2 refuses "Any iOS Device" without it; ~8 GB).
+- The App Store Connect app record for `com.giaconsulting.giard.ios` must exist before the first upload.
