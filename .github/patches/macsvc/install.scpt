@@ -1,4 +1,4 @@
-on run {daemon_file, agent_file, user}
+on run {daemon_file, agent_file, user, sibling_plists}
 
   -- GIA: every "RustDesk" below is a template that correct_app_name() rewrites to the
   -- real app name ("GIA RD Admin" ...), which contains spaces. So every path/label is
@@ -31,7 +31,20 @@ on run {daemon_file, agent_file, user}
 
   set sh5 to "launchctl bootout " & quoted form of ("system/" & daemon_label) & " 2>/dev/null || launchctl unload -w " & daemon_q & " 2>/dev/null || true; launchctl bootstrap system " & daemon_q & " 2>/dev/null || launchctl load -w " & daemon_q & ";"
 
-  set sh to sh1 & sh2 & sh3 & sh4 & sh5
+  -- GIA (RCOS-33): an Admin install stops the background registration of the GIA RD
+  -- client on the same machine (same ID, different key pair, so the server would keep the
+  -- wrong public key). sibling_plists is a newline-separated list of that client's daemon
+  -- and agent plists, empty for non-Admin builds. Only the plists go; its app stays.
+  set sh0 to ""
+  repeat with p in paragraphs of sibling_plists
+    set sibling_plist to contents of p
+    if sibling_plist is not "" then
+      set sq to quoted form of sibling_plist
+      set sh0 to sh0 & "if [ -f " & sq & " ]; then launchctl bootout system " & sq & " 2>/dev/null; launchctl bootout gui/$(id -u " & quoted form of user & ") " & sq & " 2>/dev/null; launchctl unload -w " & sq & " 2>/dev/null; /bin/rm -f " & sq & "; fi;"
+    end if
+  end repeat
+
+  set sh to sh0 & sh1 & sh2 & sh3 & sh4 & sh5
 
   do shell script sh with prompt "RustDesk wants to install daemon and agent" with administrator privileges
 end run
