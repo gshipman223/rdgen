@@ -67,16 +67,48 @@ sub(pbx, "DEVELOPMENT_TEAM = HZF9JMC8YN;", f"DEVELOPMENT_TEAM = {team};")
 sub(pbx, r"CODE_SIGN_STYLE = Manual;", "CODE_SIGN_STYLE = Automatic;", regex=True, required=False)
 sub(pbx, r'PROVISIONING_PROFILE_SPECIFIER = "?[^;]*"?;', 'PROVISIONING_PROFILE_SPECIFIER = "";', regex=True, required=False)
 sub(pbx, r'"CODE_SIGN_IDENTITY\[sdk=iphoneos\*\]" = "[^"]*";', '"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";', regex=True, required=False)
-# 5. icons: iOS AppIcon set (1024 flattened, no alpha) + Flutter in-app icon
+# 5. icons: opaque full-bleed square (no alpha). Source is a white rounded tile on transparent
+#    corners; crop to the tile and flatten on white so iOS never shows a black border.
+from PIL import Image
+src = Image.open(icon).convert("RGBA")
+bb = src.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+tile = src.crop(bb) if bb else src
+side = max(tile.size)
+sq = Image.new("RGBA", (side, side), (255, 255, 255, 255))
+sq.alpha_composite(tile, ((side - tile.width) // 2, (side - tile.height) // 2))
+base = Image.new("RGB", (side, side), (255, 255, 255)); base.paste(sq, mask=sq.getchannel("A"))
 d = P("flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset")
 for f in os.listdir(d):
     m = re.match(r"Icon-App-([\d.]+)x[\d.]+@(\d)x\.png$", f)
     if not m: continue
     px = round(float(m.group(1)) * int(m.group(2)))
-    subprocess.run(["magick", icon, "-resize", f"{px}x{px}", "-background", "#0A0A0A", "-alpha", "remove", "-alpha", "off", os.path.join(d, f)], check=True)
-subprocess.run(["magick", icon, P("flutter/assets/icon.png")], check=True)
-subprocess.run(["magick", icon, "-flatten", "/tmp/gia_ios_icon.pbm"], check=True)
+    base.resize((px, px), Image.LANCZOS).save(os.path.join(d, f), "PNG")   # RGB => no alpha channel
+base.resize((512, 512), Image.LANCZOS).save(P("flutter/assets/icon.png"), "PNG")
+subprocess.run(["magick", P("flutter/assets/icon.png"), "-flatten", "/tmp/gia_ios_icon.pbm"], check=True)
 subprocess.run(["potrace", "--svg", "-o", P("flutter/assets/icon.svg"), "/tmp/gia_ios_icon.pbm"], check=True)
+
+# 6. pre-filled GIA RD network defaults (same keys the desktop Admin build puts in default-settings)
+cfg = json.dumps({"app-name": APP, "default-settings": {
+    "custom-rendezvous-server": server, "relay-server": server, "api-server": api, "key": key}})
+sub("src/common.rs", "pub fn read_custom_client(config: &str) {",
+    "pub fn read_custom_client_unsigned(json: &str) {\n"
+    "    let Ok(mut data) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(json) else { return; };\n"
+    "    if let Some(n) = data.remove(\"app-name\") { if let Some(n) = n.as_str() { *config::APP_NAME.write().unwrap() = n.to_owned(); } }\n"
+    "    let mut m_d = HashMap::new(); for s in keys::KEYS_DISPLAY_SETTINGS { m_d.insert(s.replace(\"_\", \"-\"), s); }\n"
+    "    let mut m_l = HashMap::new(); for s in keys::KEYS_LOCAL_SETTINGS { m_l.insert(s.replace(\"_\", \"-\"), s); }\n"
+    "    let mut m_s = HashMap::new(); for s in keys::KEYS_SETTINGS { m_s.insert(s.replace(\"_\", \"-\"), s); }\n"
+    "    let mut m_b = HashMap::new(); for s in keys::KEYS_BUILDIN_SETTINGS { m_b.insert(s.replace(\"_\", \"-\"), s); }\n"
+    "    if let Some(v) = data.remove(\"default-settings\") { read_custom_client_advanced_settings(v, &m_d, &m_l, &m_s, &m_b, false); }\n"
+    "}\n\npub fn read_custom_client(config: &str) {")
+open(P("src/gia_defaults.json"), "w").write(cfg)
+sub("src/flutter_ffi.rs", "    if custom_client_config.is_empty() {\n        crate::load_custom_client();\n    } else {",
+    "    if custom_client_config.is_empty() {\n        crate::load_custom_client();\n"
+    "        crate::common::read_custom_client_unsigned(include_str!(\"gia_defaults.json\"));\n    } else {")
+
+# 7. orientations: all four on iPhone too (Duo outer display can be held any way up); no full-screen lock
+pl = P("flutter/ios/Runner/Info.plist")
+subprocess.run(["/usr/libexec/PlistBuddy", "-c", "Add :UISupportedInterfaceOrientations: string UIInterfaceOrientationPortraitUpsideDown", pl], check=False)
+subprocess.run(["/usr/libexec/PlistBuddy", "-c", "Delete :UIRequiresFullScreen", pl], check=False, stderr=subprocess.DEVNULL)
 if missing:
     print("MISSING TOKENS:\n  " + "\n  ".join(missing)); sys.exit(1)
 print(f"customize-ios: OK app={APP!r} bundle={bundle} team={team} server={host}")
