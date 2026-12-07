@@ -7,10 +7,13 @@ set -euo pipefail
 GB=~/code/giard-build; W=~/code/gia-ios; RD=$W/rustdesk; KIT=$W/rdgen
 TEAM=65GNPK6TDT; BUNDLE=com.giaconsulting.giard.ios
 BN=${1:-$(date +%Y%m%d%H)}
-export PATH="$GB/flutter/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" HOMEBREW_NO_AUTO_UPDATE=1
+# Toolchains (override per build): FLUTTER_DIR, RUST_TC, DEVELOPER_DIR (Xcode; global xcode-select untouched)
+FLUTTER_DIR=${FLUTTER_DIR:-$GB/flutter}; RUST_TC=${RUST_TC:-1.81}
+[ -n "${DEVELOPER_DIR:-}" ] && export DEVELOPER_DIR
+export PATH="$FLUTTER_DIR/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" HOMEBREW_NO_AUTO_UPDATE=1
 # private vcpkg root view: some build.rs (hwcodec, magnum-opus) only read $VCPKG_ROOT/installed
 mkdir -p $W/vcpkg-root && ln -sfn $W/vcpkg_installed $W/vcpkg-root/installed && touch $W/vcpkg-root/.vcpkg-root
-export VCPKG_ROOT=$W/vcpkg-root VCPKG_INSTALLED_ROOT=$W/vcpkg_installed RUSTUP_TOOLCHAIN=1.81 IPHONEOS_DEPLOYMENT_TARGET=15.0
+export VCPKG_ROOT=$W/vcpkg-root VCPKG_INSTALLED_ROOT=$W/vcpkg_installed RUSTUP_TOOLCHAIN=$RUST_TC IPHONEOS_DEPLOYMENT_TARGET=15.0
 mkdir -p $W/secrets $W/out $W/logs && chmod 700 $W/secrets
 cd "$RD"
 git checkout -q -- . && git clean -fdq
@@ -22,12 +25,14 @@ for f in src/bridge_generated.rs src/bridge_generated.io.rs flutter/lib/generate
 python3 $GB/mkenv.py admin $GB/secrets/fleetpw $W/secrets/env-ios.json >/dev/null
 python3 $KIT/ios-build/customize-ios.py "$RD" $W/secrets/env-ios.json $GB/branding/icon.png $TEAM $BUNDLE
 python3 $KIT/.github/patches/giaTheme.py "$RD"
+python3 $KIT/ios-build/duo-patch.py "$RD"
+echo "== toolchains: $(xcodebuild -version | tr '\n' ' ') | $(rustc --version) | $(flutter --version 2>/dev/null | head -1)"
 sed -i '' -e "s/^version: .*/version: 1.5.3+$BN/" flutter/pubspec.yaml
 echo "== rust lib (aarch64-apple-ios) $(date)"
 cargo build --locked --features flutter,hwcodec --release --target aarch64-apple-ios --lib
 echo "== flutter $(date)"
-( cd $GB/flutter && git checkout -q -- . && git apply "$RD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff" )
-trap '(cd $GB/flutter && git checkout -q -- .)' EXIT
+( cd $FLUTTER_DIR && git checkout -q -- . && { git apply --check "$RD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff" 2>/dev/null && git apply "$RD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff" || echo "(dropdown patch n/a for this Flutter)"; } )
+trap '(cd $FLUTTER_DIR && git checkout -q -- .)' EXIT
 cd flutter
 flutter pub get
 flutter build ios --release --no-codesign --build-number "$BN" --build-name 1.5.3
